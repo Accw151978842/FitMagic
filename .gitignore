@@ -1,0 +1,7 @@
+.dart_tool/
+.flutter-plugin-dependencies
+build/
+.packages
+.pub-cache/
+.pub/
+*.iml
