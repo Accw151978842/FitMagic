@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 import 'screens/shell_screen.dart';
 
 void main() {
-  runApp(const FitMagicApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  final appState = AppState();
+  appState.init();
+  runApp(
+    ChangeNotifierProvider.value(value: appState, child: const FitMagicApp()),
+  );
 }
 
 class FitMagicApp extends StatefulWidget {

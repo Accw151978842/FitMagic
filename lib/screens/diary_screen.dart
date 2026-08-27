@@ -1,8 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
 import '../widgets/section_card.dart';
 
+/// 日記頁：本機持久化、同試裝記錄聯動（當日試過嘅衫會顯示喺日記入面）。
 class DiaryScreen extends StatefulWidget {
   final VoidCallback onAvatarTap;
   final bool isDark;
@@ -14,9 +20,8 @@ class DiaryScreen extends StatefulWidget {
 }
 
 class _DiaryScreenState extends State<DiaryScreen> {
-  DateTime _month = DateTime(2026, 8);
-  int? _selectedDay = 7;
-  final Map<int, String> _entries = {};
+  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  int? _selectedDay = DateTime.now().day;
 
   static const _weekdays = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -24,17 +29,26 @@ class _DiaryScreenState extends State<DiaryScreen> {
     setState(() => _month = DateTime(_month.year, _month.month + delta));
   }
 
+  String _keyFor(int day) => AppState.dateKey(DateTime(_month.year, _month.month, day));
+
   void _openDaySheet(int day) {
     setState(() => _selectedDay = day);
-    final controller = TextEditingController(text: _entries[day] ?? '');
+    final s = context.read<AppState>();
+    final key = _keyFor(day);
+    final controller = TextEditingController(text: s.diary[key]?.text ?? '');
+    final dayDate = DateTime(_month.year, _month.month, day);
+    final dayTryons = s.tryons
+        .where((t) => t.date.year == dayDate.year && t.date.month == dayDate.month && t.date.day == dayDate.day)
+        .toList();
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        final c = context.colors;
+      builder: (sheetCtx) {
+        final c = sheetCtx.colors;
         return Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
           child: Container(
             padding: const EdgeInsets.all(AppSpace.s5),
             decoration: BoxDecoration(color: c.bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
@@ -45,6 +59,37 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 Text('${_month.year} 年 ${_month.month} 月 $day 日', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
                 const SizedBox(height: AppSpace.s2),
                 Text('記低今日著咩、去咩場合', style: TextStyle(fontSize: 13, color: c.muted)),
+                if (dayTryons.isNotEmpty) ...[
+                  const SizedBox(height: AppSpace.s3),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpace.s3),
+                    decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(AppRadius.md)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('👗 呢日試過嘅衫', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: c.accent)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: dayTryons
+                              .take(4)
+                              .map((t) => Chip(
+                                    avatar: t.imageB64 != null
+                                        ? CircleAvatar(backgroundImage: MemoryImage(base64Decode(t.imageB64!)))
+                                        : CircleAvatar(backgroundColor: t.swatch != null ? Color(t.swatch!) : c.accent, child: const Icon(Icons.checkroom, size: 12, color: Colors.white)),
+                                    label: Text('${t.garmentName}（${t.size}）', style: const TextStyle(fontSize: 11)),
+                                    backgroundColor: c.surfaceSolid,
+                                    side: BorderSide(color: c.border),
+                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ))
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: AppSpace.s4),
                 TextField(
                   controller: controller,
@@ -61,8 +106,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   label: '儲存日記',
                   icon: Icons.save_rounded,
                   onTap: () {
-                    setState(() => _entries[day] = controller.text);
-                    Navigator.of(context).pop();
+                    s.saveDiary(key, controller.text);
+                    Navigator.of(sheetCtx).pop();
                   },
                 ),
               ],
@@ -76,8 +121,12 @@ class _DiaryScreenState extends State<DiaryScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = context.watch<AppState>();
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
     final firstWeekday = DateTime(_month.year, _month.month, 1).weekday % 7; // 0=Sun
+
+    // 最近日記：跨月排序（新→舊）
+    final recent = s.diary.values.toList()..sort((a, b) => b.dateKey.compareTo(a.dateKey));
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 140),
@@ -126,7 +175,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         if (i < firstWeekday) return const SizedBox();
                         final day = i - firstWeekday + 1;
                         final selected = day == _selectedDay;
-                        final hasEntry = _entries.containsKey(day);
+                        final hasEntry = s.diary.containsKey(_keyFor(day));
+                        final now = DateTime.now();
+                        final isToday = now.year == _month.year && now.month == _month.month && now.day == day;
                         return InkWell(
                           onTap: () => _openDaySheet(day),
                           borderRadius: BorderRadius.circular(12),
@@ -135,14 +186,16 @@ class _DiaryScreenState extends State<DiaryScreen> {
                             decoration: BoxDecoration(
                               color: hasEntry ? c.accentSoft : c.surface2,
                               borderRadius: BorderRadius.circular(12),
-                              border: selected ? Border.all(color: c.accent, width: 1.5) : null,
+                              border: selected
+                                  ? Border.all(color: c.accent, width: 1.5)
+                                  : (isToday ? Border.all(color: c.accent.withValues(alpha: 0.4)) : null),
                             ),
                             child: Center(
                               child: Text(
                                 '$day',
                                 style: TextStyle(
                                   fontSize: 13.5,
-                                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                  fontWeight: selected || isToday ? FontWeight.w800 : FontWeight.w600,
                                   color: selected ? c.accent : c.text,
                                 ),
                               ),
@@ -158,7 +211,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         children: [
                           Text('＊ ', style: TextStyle(color: c.faint)),
                           Expanded(
-                            child: Text('揈任何一日就可以寫低今日著咗咩、去咗咩場合。', style: TextStyle(fontSize: 12, color: c.faint)),
+                            child: Text('撳任何一日就可以寫低今日著咗咩、去咗咩場合。日記會存喺你部機。', style: TextStyle(fontSize: 12, color: c.faint)),
                           ),
                         ],
                       ),
@@ -168,8 +221,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
               ),
               const SizedBox(height: AppSpace.s4),
               SectionCard(
-                title: '最近嘅日記',
-                child: _entries.isEmpty
+                title: '最近嘅日記（${recent.length}）',
+                child: recent.isEmpty
                     ? Container(
                         padding: const EdgeInsets.all(AppSpace.s5),
                         width: double.infinity,
@@ -179,7 +232,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                             Text('仲未有日記', style: TextStyle(fontWeight: FontWeight.w800, color: c.text)),
                             const SizedBox(height: 6),
                             Text(
-                              '揈一下月曆上面嘅日子，記低今日著咩、去咩場合。日子一多，湯圓就更識你嘅風格。',
+                              '撳一下月曆上面嘅日子，記低今日著咩、去咩場合。日子一多，湯圓就更識你嘅風格。',
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 12.5, color: c.faint, height: 1.5),
                             ),
@@ -187,7 +240,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         ),
                       )
                     : Column(
-                        children: _entries.entries
+                        children: recent
+                            .take(10)
                             .map((e) => Padding(
                                   padding: const EdgeInsets.only(bottom: 8),
                                   child: Container(
@@ -195,9 +249,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
                                     decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.md)),
                                     child: Row(
                                       children: [
-                                        Text('${_month.month}/${e.key}', style: TextStyle(fontWeight: FontWeight.w800, color: c.accent)),
+                                        Text(_fmtKey(e.dateKey), style: TextStyle(fontWeight: FontWeight.w800, color: c.accent)),
                                         const SizedBox(width: AppSpace.s3),
-                                        Expanded(child: Text(e.value, style: TextStyle(color: c.text), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                                        Expanded(child: Text(e.text, style: TextStyle(color: c.text), maxLines: 2, overflow: TextOverflow.ellipsis)),
                                       ],
                                     ),
                                   ),
@@ -210,5 +264,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
         ),
       ],
     );
+  }
+
+  static String _fmtKey(String key) {
+    final parts = key.split('-');
+    return '${int.parse(parts[1])}/${int.parse(parts[2])}';
   }
 }

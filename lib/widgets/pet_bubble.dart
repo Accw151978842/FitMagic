@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+
+import '../models/models.dart';
+import '../state/app_state.dart';
+import '../state/pet_brain.dart';
 import '../theme/app_theme.dart';
 import 'tongyuen_avatar.dart';
 
-class ChatMessage {
-  final String text;
-  final bool fromPet;
-  ChatMessage(this.text, {this.fromPet = true});
-}
-
 /// 全域湯圓懸浮球：可拖曳（限畫面內），輕按開啟對話面板。
-/// 對應 web demo `#petBubble` + 對話 bottom-sheet。
+/// 對話記錄本機儲存；回覆由本機規則引擎（PetBrain）根據你嘅真實資料生成；
+/// 支援語音輸入（廣東話，用瀏覽器／系統語音辨識）。
 class PetBubble extends StatefulWidget {
   const PetBubble({super.key});
 
@@ -88,25 +89,109 @@ class _PetChatSheet extends StatefulWidget {
 }
 
 class _PetChatSheetState extends State<_PetChatSheet> {
-  final List<ChatMessage> _messages = [
-    ChatMessage('嗨～我係湯圓。衣櫃仲係空嘅，去「衣櫃」影低第一件衫，我就可以幫你襯喇。'),
-  ];
   final _controller = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  final _speech = stt.SpeechToText();
+  bool _listening = false;
+  bool _petTyping = false;
 
-  static const _quickReplies = ['今日著乜好？', '幫我襯下呢件', '我係咩體型？', '有咩要買？'];
+  static const _quickReplies = ['今日著乜好？', '我係咩體型？', '著咩碼？', '有咩要買？'];
 
-  void _send(String text) {
-    if (text.trim().isEmpty) return;
-    setState(() {
-      _messages.add(ChatMessage(text, fromPet: false));
-      _messages.add(ChatMessage('好呀，等我諗諗～（呢個係本機示範回覆，正式版會接駁裝置端 AI 模型）'));
+  @override
+  void initState() {
+    super.initState();
+    // 開場白：如果冇歷史對話，湯圓按你嘅資料打招呼
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final s = context.read<AppState>();
+      if (s.chat.isEmpty) {
+        s.addChat(ChatMessage(PetBrain.opening(s)));
+      }
     });
+  }
+
+  @override
+  void dispose() {
+    _speech.stop();
+    _controller.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(_scrollCtrl.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  Future<void> _send(String text) async {
+    if (text.trim().isEmpty || _petTyping) return;
+    final s = context.read<AppState>();
+    s.addChat(ChatMessage(text.trim(), fromPet: false));
     _controller.clear();
+    setState(() => _petTyping = true);
+    _scrollToEnd();
+
+    // 模擬「諗緊」嘅小延遲，似真啲
+    await Future.delayed(Duration(milliseconds: 450 + text.length * 12));
+    if (!mounted) return;
+    s.addChat(ChatMessage(PetBrain.reply(text, s)));
+    setState(() => _petTyping = false);
+    _scrollToEnd();
+  }
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await _speech.stop();
+      setState(() => _listening = false);
+      return;
+    }
+    bool ok = false;
+    try {
+      ok = await _speech.initialize(
+        onStatus: (st) {
+          if (st == 'done' || st == 'notListening') {
+            if (mounted) setState(() => _listening = false);
+          }
+        },
+        onError: (e) {
+          if (mounted) {
+            setState(() => _listening = false);
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('語音辨識出錯：${e.errorMsg}')));
+          }
+        },
+      );
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('呢個瀏覽器／裝置唔支援語音輸入，請直接打字。（Chrome / Safari 支援）')),
+      );
+      return;
+    }
+    setState(() => _listening = true);
+    await _speech.listen(
+      listenOptions: stt.SpeechListenOptions(partialResults: true, localeId: 'zh-HK'),
+      onResult: (r) {
+        if (!mounted) return;
+        _controller.text = r.recognizedWords;
+        if (r.finalResult) {
+          setState(() => _listening = false);
+          if (r.recognizedWords.trim().isNotEmpty) _send(r.recognizedWords);
+        }
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = context.watch<AppState>();
+    final messages = s.chat;
+
     return DraggableScrollableSheet(
       initialChildSize: 0.62,
       minChildSize: 0.4,
@@ -132,9 +217,17 @@ class _PetChatSheetState extends State<_PetChatSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('湯圓', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
-                          Text('你嘅時尚小夥伴', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                          Text(_petTyping ? '輸入緊…' : '你嘅時尚小夥伴 · 對話只存喺你部機', style: TextStyle(fontSize: 12.5, color: c.muted)),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: '清除對話',
+                      onPressed: () {
+                        s.clearChat();
+                        s.addChat(ChatMessage(PetBrain.opening(s)));
+                      },
+                      icon: Icon(Icons.delete_sweep_rounded, color: c.faint, size: 22),
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
@@ -146,11 +239,24 @@ class _PetChatSheetState extends State<_PetChatSheet> {
               Divider(height: 1, color: c.border),
               Expanded(
                 child: ListView.builder(
-                  controller: scrollController,
+                  controller: _scrollCtrl,
                   padding: const EdgeInsets.all(AppSpace.s5),
-                  itemCount: _messages.length,
+                  itemCount: messages.length + (_petTyping ? 1 : 0),
                   itemBuilder: (context, i) {
-                    final m = _messages[i];
+                    if (i == messages.length) {
+                      // 輸入緊指示
+                      return Row(
+                        children: [
+                          const Padding(padding: EdgeInsets.only(right: 8), child: TongYuenAvatar(size: 30)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.md)),
+                            child: Text('…', style: TextStyle(color: c.muted, fontSize: 14.5)),
+                          ),
+                        ],
+                      );
+                    }
+                    final m = messages[i];
                     return Padding(
                       padding: const EdgeInsets.only(bottom: AppSpace.s4),
                       child: Row(
@@ -195,11 +301,21 @@ class _PetChatSheetState extends State<_PetChatSheet> {
                 padding: EdgeInsets.fromLTRB(AppSpace.s4, AppSpace.s3, AppSpace.s4, AppSpace.s4 + MediaQuery.of(context).viewInsets.bottom),
                 child: Row(
                   children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(color: c.surface2, shape: BoxShape.circle),
-                      child: Icon(Icons.mic_none_rounded, color: c.muted),
+                    InkWell(
+                      onTap: _toggleMic,
+                      borderRadius: BorderRadius.circular(23),
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: _listening ? c.accent : c.surface2,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          _listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                          color: _listening ? Colors.white : c.muted,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: AppSpace.s2),
                     Expanded(
@@ -207,7 +323,7 @@ class _PetChatSheetState extends State<_PetChatSheet> {
                         controller: _controller,
                         onSubmitted: _send,
                         decoration: InputDecoration(
-                          hintText: '同湯圓講兩句...',
+                          hintText: _listening ? '聽緊你講嘢…' : '同湯圓講兩句...',
                           filled: true,
                           fillColor: c.surface2,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),

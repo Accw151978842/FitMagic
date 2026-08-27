@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pet_bubble.dart';
 import 'tryon_screen.dart';
@@ -20,6 +22,35 @@ class ShellScreen extends StatefulWidget {
 
 class _ShellScreenState extends State<ShellScreen> {
   int _index = 0;
+  AppState? _listening;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final s = context.read<AppState>();
+    if (_listening != s) {
+      _listening?.removeListener(_onStateChanged);
+      _listening = s..addListener(_onStateChanged);
+    }
+  }
+
+  void _onStateChanged() {
+    final s = _listening;
+    if (s == null) return;
+    final req = s.requestedTab;
+    if (req != null && req != _index) {
+      s.clearTabRequest();
+      setState(() => _index = req);
+    } else if (req != null) {
+      s.clearTabRequest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _listening?.removeListener(_onStateChanged);
+    super.dispose();
+  }
 
   static const _tabs = [
     _TabDef('試裝', Icons.accessibility_new_rounded),

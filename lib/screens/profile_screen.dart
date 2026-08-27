@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
+import '../widgets/body_silhouette.dart';
 import '../widgets/section_card.dart';
 
-/// 「我」個人檔案頁：身材量度、3D 虛擬人（示意）同真實化底圖。
-/// 透過各主頁面 header 嘅 avatar 進入，對應 web demo `#page-me`。
+/// 「我」個人檔案頁：身材量度（可編輯、本機儲存）、3D 虛擬人（跟量度變形）
+/// 同真實化底圖。所有指標由真實輸入即時計算。
 class ProfileScreen extends StatefulWidget {
   final bool isDark;
   final VoidCallback onThemeToggle;
@@ -16,10 +22,102 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _fitHeatOn = false;
+  double _rotate = 0; // 虛擬人旋轉角度（示意）
+  bool _generating = false;
+
+  void _openEditSheet() {
+    final s = context.read<AppState>();
+    final b = s.body;
+    final ctrls = {
+      '身高 (cm)': TextEditingController(text: b.heightCm.toStringAsFixed(0)),
+      '體重 (kg)': TextEditingController(text: b.weightKg.toStringAsFixed(0)),
+      '胸圍 (cm)': TextEditingController(text: b.chestCm.toStringAsFixed(0)),
+      '腰圍 (cm)': TextEditingController(text: b.waistCm.toStringAsFixed(0)),
+      '臀圍 (cm)': TextEditingController(text: b.hipCm.toStringAsFixed(0)),
+    };
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final c = sheetCtx.colors;
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
+          child: Container(
+            padding: const EdgeInsets.all(AppSpace.s5),
+            decoration: BoxDecoration(color: c.bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('輸入你嘅身材量度', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
+                const SizedBox(height: 6),
+                Text('資料只存喺你部機，用嚟計 BMI、體型同建議尺碼。', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                const SizedBox(height: AppSpace.s4),
+                ...ctrls.entries.map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpace.s3),
+                      child: TextField(
+                        controller: e.value,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+                        decoration: InputDecoration(
+                          labelText: e.key,
+                          filled: true,
+                          fillColor: c.surface2,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.md), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    )),
+                const SizedBox(height: AppSpace.s2),
+                PrimaryButton(
+                  label: '儲存並重新計算',
+                  icon: Icons.calculate_rounded,
+                  onTap: () {
+                    double parse(String label, double fallback, double min, double max) {
+                      final v = double.tryParse(ctrls[label]!.text) ?? fallback;
+                      return v.clamp(min, max);
+                    }
+
+                    final nb = BodyProfile(
+                      heightCm: parse('身高 (cm)', b.heightCm, 120, 220),
+                      weightKg: parse('體重 (kg)', b.weightKg, 30, 200),
+                      chestCm: parse('胸圍 (cm)', b.chestCm, 60, 140),
+                      waistCm: parse('腰圍 (cm)', b.waistCm, 45, 130),
+                      hipCm: parse('臀圍 (cm)', b.hipCm, 60, 150),
+                    );
+                    s.updateBody(nb);
+                    Navigator.of(sheetCtx).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已更新！你係${nb.bodyShape}，BMI ${nb.bmi.toStringAsFixed(1)}')),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _regenerateBase() async {
+    if (_generating) return;
+    setState(() => _generating = true);
+    await Future.delayed(const Duration(milliseconds: 1600));
+    if (!mounted) return;
+    context.read<AppState>().markBaseImageGenerated();
+    setState(() => _generating = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('底圖已按你最新嘅量度重新生成（示範版以剪影呈現）')),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final s = context.watch<AppState>();
+    final b = s.body;
+
     return Scaffold(
       body: Container(
         decoration: BoxDecoration(
@@ -51,34 +149,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           onTap: () => setState(() => _fitHeatOn = !_fitHeatOn),
                         ),
                         const SizedBox(width: AppSpace.s2),
-                        PillButton(label: '重設視角', icon: Icons.replay_rounded, onTap: () {}),
+                        PillButton(label: '重設視角', icon: Icons.replay_rounded, onTap: () => setState(() => _rotate = 0)),
                       ],
                     ),
                     const SizedBox(height: AppSpace.s4),
-                    Container(
-                      height: 380,
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(AppRadius.xl),
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [c.warm.withValues(alpha: 0.35), c.surface2],
-                        ),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Icon(Icons.accessibility_new_rounded, size: 160, color: c.text.withValues(alpha: 0.55)),
-                          Positioned(
-                            bottom: 16,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              decoration: BoxDecoration(color: c.surfaceSolid.withValues(alpha: 0.9), borderRadius: BorderRadius.circular(20)),
-                              child: Text('單指拖動旋轉 · 雙指縮放', style: TextStyle(fontSize: 11.5, color: c.muted)),
-                            ),
+                    GestureDetector(
+                      onHorizontalDragUpdate: (d) => setState(() => _rotate += d.delta.dx * 0.02),
+                      child: Container(
+                        height: 380,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(AppRadius.xl),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [c.warm.withValues(alpha: 0.35), c.surface2],
                           ),
-                        ],
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Transform(
+                              alignment: Alignment.center,
+                              transform: Matrix4.identity()
+                                ..setEntry(3, 2, 0.001)
+                                ..rotateY(_rotate),
+                              child: CustomPaint(
+                                size: const Size(180, 320),
+                                painter: BodySilhouettePainter(
+                                  body: b,
+                                  color: c.text.withValues(alpha: 0.55),
+                                  heatOn: _fitHeatOn,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 14,
+                              left: 14,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(color: c.surfaceSolid.withValues(alpha: 0.9), borderRadius: BorderRadius.circular(12)),
+                                child: Text(
+                                  s.bodyEdited ? '已按你嘅量度生成' : '示範體型 · 撳「編輯」輸入你嘅量度',
+                                  style: TextStyle(fontSize: 11, color: c.muted, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              bottom: 16,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(color: c.surfaceSolid.withValues(alpha: 0.9), borderRadius: BorderRadius.circular(20)),
+                                child: Text('左右拖動旋轉 · 身形跟你嘅量度即時變', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: AppSpace.s4),
@@ -94,27 +220,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('沙漏形', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: c.accent)),
+                                Text(b.bodyShape, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: c.accent)),
                                 const SizedBox(height: 6),
-                                Text('收腰剪裁最有利，避免直筒寬鬆蓋過腰線。', style: TextStyle(color: c.text, height: 1.5)),
+                                Text(b.bodyShapeAdvice, style: TextStyle(color: c.text, height: 1.5)),
                               ],
                             ),
                           ),
                           const SizedBox(height: AppSpace.s3),
                           Row(
                             children: [
-                              Expanded(child: _StatTile(label: 'BMI', value: '20.8', unit: 'kg/m²')),
+                              Expanded(child: _StatTile(label: 'BMI（${b.bmiCategory}）', value: b.bmi.toStringAsFixed(1), unit: 'kg/m²')),
                               const SizedBox(width: AppSpace.s3),
-                              Expanded(child: _StatTile(label: '腰臀比', value: '0.78', unit: 'WHR')),
+                              Expanded(child: _StatTile(label: '腰臀比', value: b.whr.toStringAsFixed(2), unit: 'WHR')),
                             ],
                           ),
                           const SizedBox(height: AppSpace.s3),
                           Row(
                             children: [
-                              Expanded(child: _StatTile(label: '頭身比', value: '7.4', unit: ':1')),
+                              Expanded(child: _StatTile(label: '頭身比', value: b.headRatio.toStringAsFixed(1), unit: ':1')),
                               const SizedBox(width: AppSpace.s3),
-                              Expanded(child: _StatTile(label: '腿長比', value: '0.48', unit: '')),
+                              Expanded(child: _StatTile(label: '腿長比', value: b.legRatio.toStringAsFixed(2), unit: '')),
                             ],
+                          ),
+                          const SizedBox(height: AppSpace.s3),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(AppSpace.s3),
+                            decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.sm)),
+                            child: Text(
+                              '建議尺碼：上衣 ${b.suggestSize('上衣')} · 外套 ${b.suggestSize('外套')} · 褲 ${b.suggestSize('褲')} · 連身裙 ${b.suggestSize('連身裙')}',
+                              style: TextStyle(fontSize: 12.5, color: c.muted, height: 1.5),
+                            ),
                           ),
                         ],
                       ),
@@ -122,14 +258,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: AppSpace.s4),
                     SectionCard(
                       title: '身材量度',
-                      trailing: PillButton(label: '編輯', icon: Icons.edit_rounded, onTap: () {}),
+                      trailing: PillButton(label: '編輯', icon: Icons.edit_rounded, onTap: _openEditSheet),
                       child: Column(
-                        children: const [
-                          _MeasureRow('身高', '168 cm'),
-                          _MeasureRow('體重', '58 kg'),
-                          _MeasureRow('胸圍', '86 cm'),
-                          _MeasureRow('腰圍', '68 cm'),
-                          _MeasureRow('臀圍', '92 cm'),
+                        children: [
+                          _MeasureRow('身高', '${b.heightCm.toStringAsFixed(0)} cm'),
+                          _MeasureRow('體重', '${b.weightKg.toStringAsFixed(0)} kg'),
+                          _MeasureRow('胸圍', '${b.chestCm.toStringAsFixed(0)} cm'),
+                          _MeasureRow('腰圍', '${b.waistCm.toStringAsFixed(0)} cm'),
+                          _MeasureRow('臀圍', '${b.hipCm.toStringAsFixed(0)} cm'),
+                          if (!s.bodyEdited)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.info_outline_rounded, size: 14, color: c.faint),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text('以上係示範數值，撳「編輯」輸入你自己嘅量度。', style: TextStyle(fontSize: 11.5, color: c.faint)),
+                                  ),
+                                ],
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -139,16 +288,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('由 3D 人台生成擬真模特兒相，用嚈做試裝底圖，唔會用你自己嘅相。', style: TextStyle(fontSize: 12.5, color: c.muted, height: 1.5)),
+                          Text('由 3D 人台生成擬真模特兒相，用嚟做試裝底圖，唔會用你自己嘅相。', style: TextStyle(fontSize: 12.5, color: c.muted, height: 1.5)),
                           const SizedBox(height: AppSpace.s3),
                           Container(
                             height: 160,
                             width: double.infinity,
-                            decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.md)),
-                            child: Icon(Icons.image_rounded, size: 48, color: c.faint),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              gradient: s.baseImageGeneratedAt != null
+                                  ? LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [c.warm.withValues(alpha: 0.5), c.surface2],
+                                    )
+                                  : null,
+                              color: s.baseImageGeneratedAt == null ? c.surface2 : null,
+                            ),
+                            child: _generating
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3, color: c.accent)),
+                                        const SizedBox(height: 10),
+                                        Text('生成緊底圖…', style: TextStyle(fontSize: 12, color: c.muted)),
+                                      ],
+                                    ),
+                                  )
+                                : s.baseImageGeneratedAt != null
+                                    ? Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          CustomPaint(
+                                            size: const Size(90, 150),
+                                            painter: BodySilhouettePainter(body: b, color: c.accent.withValues(alpha: 0.7), heatOn: false),
+                                          ),
+                                          Positioned(
+                                            bottom: 8,
+                                            right: 10,
+                                            child: Text(
+                                              '生成於 ${_fmtTime(s.baseImageGeneratedAt!)}',
+                                              style: TextStyle(fontSize: 10.5, color: c.faint),
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : Center(child: Icon(Icons.image_rounded, size: 48, color: c.faint)),
                           ),
                           const SizedBox(height: AppSpace.s3),
-                          PrimaryButton(label: '重新生成底圖', icon: Icons.refresh_rounded, onTap: () {}),
+                          PrimaryButton(
+                            label: _generating ? '生成緊…' : (s.baseImageGeneratedAt == null ? '生成底圖' : '重新生成底圖'),
+                            icon: Icons.refresh_rounded,
+                            onTap: _regenerateBase,
+                          ),
                         ],
                       ),
                     ),
@@ -161,6 +353,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+
+  static String _fmtTime(DateTime t) =>
+      '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
 class _StatTile extends StatelessWidget {
