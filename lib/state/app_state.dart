@@ -13,6 +13,7 @@ class AppState extends ChangeNotifier {
   static const _kDiary = 'fm_diary';
   static const _kChat = 'fm_chat';
   static const _kBaseImageAt = 'fm_base_image_at';
+  static const _kBaseImg = 'fm_base_img';
   static const _kSkin = 'fm_skin';
   static const _kHair = 'fm_hair';
   static const _kDark = 'fm_dark';
@@ -28,6 +29,7 @@ class AppState extends ChangeNotifier {
   Map<String, DiaryEntry> diary = {}; // key: yyyy-MM-dd
   List<ChatMessage> chat = [];
   DateTime? baseImageGeneratedAt; // 真實化底圖最後生成時間
+  String? baseImageB64; // AI 生成嘅擬真底圖（JPEG base64，本機儲存）
 
   /// 虛擬人外觀：膚色 index (0-4) 同 髮型 index (0=短髮 1=長髮 2=丸子頭)
   int skinTone = 1;
@@ -79,6 +81,7 @@ class AppState extends ChangeNotifier {
       }
       final baseAt = p.getString(_kBaseImageAt);
       if (baseAt != null) baseImageGeneratedAt = DateTime.tryParse(baseAt);
+      baseImageB64 = p.getString(_kBaseImg);
       skinTone = p.getInt(_kSkin) ?? 1;
       hairStyle = p.getInt(_kHair) ?? 0;
       isDark = p.getBool(_kDark) ?? false;
@@ -100,9 +103,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markBaseImageGenerated() {
+  void markBaseImageGenerated({String? imageB64}) {
     baseImageGeneratedAt = DateTime.now();
     _prefs?.setString(_kBaseImageAt, baseImageGeneratedAt!.toIso8601String());
+    if (imageB64 != null) {
+      baseImageB64 = imageB64;
+      try {
+        _prefs?.setString(_kBaseImg, imageB64);
+      } catch (_) {
+        // localStorage爆咗：底圖只保留喺記憶體，reload會冇
+      }
+    }
     notifyListeners();
   }
 

@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/api_base.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
@@ -102,14 +106,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _regenerateBase() async {
     if (_generating) return;
+    final s = context.read<AppState>();
+    final b = s.body;
     setState(() => _generating = true);
-    await Future.delayed(const Duration(milliseconds: 1600));
-    if (!mounted) return;
-    context.read<AppState>().markBaseImageGenerated();
-    setState(() => _generating = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('底圖已按你最新嘅量度重新生成（示範版以剪影呈現）')),
-    );
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${getApiBase()}/api/generate-base'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'height': b.heightCm,
+              'weight': b.weightKg,
+              'chest': b.chestCm,
+              'waist': b.waistCm,
+              'hip': b.hipCm,
+              'bodyType': b.bodyShape,
+              'skinTone': s.skinTone,
+              'hairStyle': s.hairStyle,
+            }),
+          )
+          .timeout(const Duration(seconds: 180));
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final img = data['image'] as String?;
+      if (img == null) {
+        throw Exception((data['error'] ?? '生成失敗').toString());
+      }
+      final b64 = img.contains(',') ? img.split(',').last : img;
+      if (!mounted) return;
+      s.markBaseImageGenerated(imageB64: b64);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('擬真底圖生成完成！底圖按你嘅量度、膚色同髮型生成')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('生成失敗，請過一陣再試（$e）')),
+      );
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
   }
 
   @override
@@ -338,10 +373,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('由 3D 人台生成擬真模特兒相，用嚟做試裝底圖，唔會用你自己嘅相。', style: TextStyle(fontSize: 12.5, color: c.muted, height: 1.5)),
+                          Text('AI 按你嘅量度、膚色同髮型生成擬真模特兒相，用嚟做試裝底圖，唔會用你自己嘅相。', style: TextStyle(fontSize: 12.5, color: c.muted, height: 1.5)),
                           const SizedBox(height: AppSpace.s3),
                           Container(
-                            height: 160,
+                            height: s.baseImageB64 != null ? 340 : 160,
                             width: double.infinity,
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(AppRadius.md),
@@ -361,29 +396,61 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       children: [
                                         SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3, color: c.accent)),
                                         const SizedBox(height: 10),
-                                        Text('生成緊底圖…', style: TextStyle(fontSize: 12, color: c.muted)),
+                                        Text('AI 生成緊擬真底圖…大約要半分鐘到一分鐘', style: TextStyle(fontSize: 12, color: c.muted)),
                                       ],
                                     ),
                                   )
-                                : s.baseImageGeneratedAt != null
+                                : s.baseImageB64 != null
                                     ? Stack(
                                         alignment: Alignment.center,
                                         children: [
-                                          CustomPaint(
-                                            size: const Size(90, 150),
-                                            painter: BodySilhouettePainter(body: b, color: c.accent.withValues(alpha: 0.7), heatOn: false),
-                                          ),
-                                          Positioned(
-                                            bottom: 8,
-                                            right: 10,
-                                            child: Text(
-                                              '生成於 ${_fmtTime(s.baseImageGeneratedAt!)}',
-                                              style: TextStyle(fontSize: 10.5, color: c.faint),
+                                          Positioned.fill(
+                                            child: ClipRRect(
+                                              borderRadius: BorderRadius.circular(AppRadius.md),
+                                              child: Image.memory(
+                                                base64Decode(s.baseImageB64!),
+                                                fit: BoxFit.contain,
+                                                gaplessPlayback: true,
+                                              ),
                                             ),
                                           ),
+                                          if (s.baseImageGeneratedAt != null)
+                                            Positioned(
+                                              bottom: 8,
+                                              right: 10,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withValues(alpha: 0.45),
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  '生成於 ${_fmtTime(s.baseImageGeneratedAt!)}',
+                                                  style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                                                ),
+                                              ),
+                                            ),
                                         ],
                                       )
-                                    : Center(child: Icon(Icons.image_rounded, size: 48, color: c.faint)),
+                                    : s.baseImageGeneratedAt != null
+                                        ? Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              CustomPaint(
+                                                size: const Size(90, 150),
+                                                painter: BodySilhouettePainter(body: b, color: c.accent.withValues(alpha: 0.7), heatOn: false),
+                                              ),
+                                              Positioned(
+                                                bottom: 8,
+                                                right: 10,
+                                                child: Text(
+                                                  '生成於 ${_fmtTime(s.baseImageGeneratedAt!)}',
+                                                  style: TextStyle(fontSize: 10.5, color: c.faint),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Center(child: Icon(Icons.image_rounded, size: 48, color: c.faint)),
                           ),
                           const SizedBox(height: AppSpace.s3),
                           PrimaryButton(
