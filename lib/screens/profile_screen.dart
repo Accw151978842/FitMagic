@@ -180,6 +180,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   body: b,
                                   color: c.text.withValues(alpha: 0.55),
                                   heatOn: _fitHeatOn,
+                                  skinTone: s.skinTone,
+                                  hairStyle: s.hairStyle,
                                 ),
                               ),
                             ),
@@ -205,6 +207,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                           ],
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpace.s4),
+                    SectionCard(
+                      title: '虛擬人外觀',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('膚色', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.muted)),
+                          const SizedBox(height: AppSpace.s2),
+                          Row(
+                            children: List.generate(kSkinTones.length, (i) {
+                              final selected = s.skinTone == i;
+                              return GestureDetector(
+                                onTap: () => s.setAppearance(skin: i),
+                                child: Container(
+                                  width: 38,
+                                  height: 38,
+                                  margin: const EdgeInsets.only(right: 10),
+                                  decoration: BoxDecoration(
+                                    color: kSkinTones[i],
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: selected ? c.accent : c.border,
+                                      width: selected ? 3 : 1,
+                                    ),
+                                  ),
+                                  child: selected ? Icon(Icons.check_rounded, size: 18, color: c.accent) : null,
+                                ),
+                              );
+                            }),
+                          ),
+                          const SizedBox(height: AppSpace.s3),
+                          Text('髮型', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.muted)),
+                          const SizedBox(height: AppSpace.s2),
+                          Row(
+                            children: List.generate(kHairStyles.length, (i) {
+                              return Padding(
+                                padding: const EdgeInsets.only(right: AppSpace.s2),
+                                child: PillButton(
+                                  label: kHairStyles[i],
+                                  selected: s.hairStyle == i,
+                                  onTap: () => s.setAppearance(hair: i),
+                                ),
+                              );
+                            }),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: AppSpace.s4),

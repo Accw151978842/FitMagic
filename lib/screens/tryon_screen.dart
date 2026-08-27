@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,11 +26,53 @@ class TryOnScreen extends StatefulWidget {
 
 class _TryOnScreenState extends State<TryOnScreen> {
   ClothingItem? _garment;
+  ClothingItem? _bottom; // 多層試裝：搭埋褲（可選）
   String _garmentType = '上衣';
   bool _generating = false;
   TryonRecord? _result;
+  ui.Image? _garmentTex; // 件衫真相做紋理
+  ui.Image? _bottomTex;
   final _picker = ImagePicker();
   AppState? _listening;
+
+  /// 設定主體衣服，同時解碼張相做紋理
+  void _setGarment(ClothingItem? g, {String? type}) {
+    setState(() {
+      _garment = g;
+      if (type != null) _garmentType = type;
+      _result = null;
+      _garmentTex = null;
+      if (g != null && g.type == '褲') _bottom = null; // 主體係褲就唔使叠褲
+    });
+    final b64 = g?.imageB64;
+    if (b64 != null) {
+      _decodeTex(b64).then((img) {
+        if (mounted && _garment?.imageB64 == b64) setState(() => _garmentTex = img);
+      });
+    }
+  }
+
+  void _setBottom(ClothingItem? g) {
+    setState(() {
+      _bottom = g;
+      _result = null;
+      _bottomTex = null;
+    });
+    final b64 = g?.imageB64;
+    if (b64 != null) {
+      _decodeTex(b64).then((img) {
+        if (mounted && _bottom?.imageB64 == b64) setState(() => _bottomTex = img);
+      });
+    }
+  }
+
+  static Future<ui.Image?> _decodeTex(String b64) async {
+    try {
+      return await decodeImageFromList(base64Decode(b64));
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -55,11 +98,7 @@ class _TryOnScreenState extends State<TryOnScreen> {
     if (g != null && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        setState(() {
-          _garment = g;
-          _garmentType = g.type;
-          _result = null;
-        });
+        _setGarment(g, type: g.type);
       });
     }
   }
@@ -98,11 +137,7 @@ class _TryOnScreenState extends State<TryOnScreen> {
                     return InkWell(
                       onTap: () {
                         Navigator.of(sheetCtx).pop();
-                        setState(() {
-                          _garment = item;
-                          _garmentType = item.type;
-                          _result = null;
-                        });
+                        _setGarment(item, type: item.type);
                       },
                       borderRadius: BorderRadius.circular(AppRadius.md),
                       child: SizedBox(
@@ -143,20 +178,91 @@ class _TryOnScreenState extends State<TryOnScreen> {
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (!mounted) return;
-      setState(() {
-        _garment = ClothingItem(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          name: '即場上傳嘅衫',
-          type: _garmentType,
-          imageB64: base64Encode(bytes),
-          source: 'tryon-upload',
-        );
-        _result = null;
-      });
+      _setGarment(ClothingItem(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        name: '即場上傳嘅衫',
+        type: _garmentType,
+        imageB64: base64Encode(bytes),
+        source: 'tryon-upload',
+      ));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('揀相失敗：$e')));
     }
+  }
+
+  // ---------- 搭埋褲：多層試裝 ----------
+  static final List<ClothingItem> _presetBottoms = [
+    ClothingItem(id: 'pb1', name: '牛仔褲', type: '褲', swatch: 0xFF5B7BA6, source: 'preset'),
+    ClothingItem(id: 'pb2', name: '卡其闊腳褲', type: '褲', swatch: 0xFFB59E7E, source: 'preset'),
+    ClothingItem(id: 'pb3', name: '黑色直筒褲', type: '褲', swatch: 0xFF3A3A3E, source: 'preset'),
+  ];
+
+  void _pickBottom() {
+    final s = context.read<AppState>();
+    final options = [
+      ...s.wardrobe.where((e) => e.type == '褲'),
+      ..._presetBottoms,
+    ];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final c = sheetCtx.colors;
+        return Container(
+          padding: const EdgeInsets.all(AppSpace.s5),
+          decoration: BoxDecoration(color: c.bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('搭埋邊條褲？', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
+              const SizedBox(height: 4),
+              Text('衣櫃嘅褲排先，後面係示範褲。', style: TextStyle(fontSize: 12, color: c.muted)),
+              const SizedBox(height: AppSpace.s4),
+              SizedBox(
+                height: 130,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: options.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: AppSpace.s3),
+                  itemBuilder: (context, i) {
+                    final item = options[i];
+                    return InkWell(
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        _setBottom(item);
+                      },
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      child: SizedBox(
+                        width: 92,
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              child: item.imageB64 != null
+                                  ? Image.memory(base64Decode(item.imageB64!), width: 92, height: 92, fit: BoxFit.cover)
+                                  : Container(
+                                      width: 92,
+                                      height: 92,
+                                      color: item.swatch != null ? Color(item.swatch!) : c.accentSoft,
+                                      child: const Icon(Icons.checkroom_rounded, color: Colors.white, size: 34),
+                                    ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(item.name, style: TextStyle(fontSize: 11.5, color: c.text, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   // ---------- 來源3：由商城帶入 ----------
@@ -183,6 +289,7 @@ class _TryOnScreenState extends State<TryOnScreen> {
 
     final g = _garment!;
     final size = s.body.suggestSize(_garmentType);
+    final bottom = _garmentType == '褲' ? null : _bottom;
     final record = TryonRecord(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       date: DateTime.now(),
@@ -192,6 +299,9 @@ class _TryOnScreenState extends State<TryOnScreen> {
       bodyShape: s.body.bodyShape,
       imageB64: g.imageB64,
       swatch: g.swatch,
+      bottomName: bottom?.name,
+      bottomSize: bottom != null ? s.body.suggestSize('褲') : null,
+      bottomSwatch: bottom?.swatch,
     );
     s.addTryon(record); // 自動存入衣櫃「試裝記錄」
     setState(() {
@@ -208,22 +318,32 @@ class _TryOnScreenState extends State<TryOnScreen> {
       return ('啱身', const Color(0xFF7BC47F));
     }
 
+    late List<(String, String, Color)> list;
     switch (_garmentType) {
       case '褲':
         final w = level(b.waistCm, 62, 78);
         final h = level(b.hipCm, 84, 98);
-        return [('腰', w.$1, w.$2), ('臀', h.$1, h.$2)];
+        list = [('腰', w.$1, w.$2), ('臀', h.$1, h.$2)];
+        break;
       case '連身裙':
         final c1 = level(b.chestCm, 80, 92);
         final w = level(b.waistCm, 62, 76);
         final h = level(b.hipCm, 84, 98);
-        return [('胸', c1.$1, c1.$2), ('腰', w.$1, w.$2), ('臀', h.$1, h.$2)];
+        list = [('胸', c1.$1, c1.$2), ('腰', w.$1, w.$2), ('臀', h.$1, h.$2)];
+        break;
       default:
         final sh = level(b.chestCm * 1.12, 88, 104);
         final c1 = level(b.chestCm, 78, 94);
         final w = level(b.waistCm, 60, 80);
-        return [('肩', sh.$1, sh.$2), ('胸', c1.$1, c1.$2), ('腰', w.$1, w.$2)];
+        list = [('肩', sh.$1, sh.$2), ('胸', c1.$1, c1.$2), ('腰', w.$1, w.$2)];
     }
+    // 搭咗褲嘅話，加埋褲嘅合身分析
+    if (_bottom != null && _garmentType != '褲') {
+      final w = level(b.waistCm, 62, 78);
+      final h = level(b.hipCm, 84, 98);
+      list = [...list, ('褲腰', w.$1, w.$2), ('褲臀', h.$1, h.$2)];
+    }
+    return list;
   }
 
   @override
@@ -307,7 +427,7 @@ class _TryOnScreenState extends State<TryOnScreen> {
                                     children: [
                                       PillButton(label: '建議尺碼 $suggested', selected: true, onTap: () {}),
                                       const SizedBox(width: 6),
-                                      PillButton(label: '移除', onTap: () => setState(() => _garment = null)),
+                                      PillButton(label: '移除', onTap: () => _setGarment(null)),
                                     ],
                                   ),
                                 ],
@@ -339,6 +459,36 @@ class _TryOnScreenState extends State<TryOnScreen> {
                         ),
                       ),
                     ),
+                    if (_garmentType != '褲') ...[
+                      const SizedBox(height: AppSpace.s4),
+                      Text('多層試裝（可選）', style: TextStyle(fontSize: 13, color: c.muted, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: AppSpace.s2),
+                      _bottom == null
+                          ? PillButton(label: '＋ 搭埋條褲一齊試', icon: Icons.add_rounded, onTap: _pickBottom)
+                          : Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(8),
+                                    color: _bottom!.swatch != null ? Color(_bottom!.swatch!) : c.accentSoft,
+                                    image: _bottom!.imageB64 != null
+                                        ? DecorationImage(image: MemoryImage(base64Decode(_bottom!.imageB64!)), fit: BoxFit.cover)
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpace.s2),
+                                Expanded(
+                                  child: Text('搭咗：${_bottom!.name}（建議 ${b.suggestSize('褲')}）',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
+                                ),
+                                PillButton(label: '換', onTap: _pickBottom),
+                                const SizedBox(width: 6),
+                                PillButton(label: '除低', onTap: () => _setBottom(null)),
+                              ],
+                            ),
+                    ],
                     const SizedBox(height: AppSpace.s5),
                     PrimaryButton(
                       label: _generating ? '生成中...' : '生成上身效果',
@@ -370,7 +520,17 @@ class _TryOnScreenState extends State<TryOnScreen> {
                           ),
                         )
                       : _result != null
-                          ? _ResultView(record: _result!, body: b, garment: _garment, fits: _fitDetails(b))
+                          ? _ResultView(
+                              record: _result!,
+                              body: b,
+                              garment: _garment,
+                              bottom: _bottom,
+                              garmentTex: _garmentTex,
+                              bottomTex: _bottomTex,
+                              skinTone: s.skinTone,
+                              hairStyle: s.hairStyle,
+                              fits: _fitDetails(b),
+                            )
                           : Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -395,13 +555,29 @@ class _ResultView extends StatelessWidget {
   final TryonRecord record;
   final BodyProfile body;
   final ClothingItem? garment;
+  final ClothingItem? bottom;
+  final ui.Image? garmentTex;
+  final ui.Image? bottomTex;
+  final int skinTone;
+  final int hairStyle;
   final List<(String, String, Color)> fits;
-  const _ResultView({required this.record, required this.body, required this.garment, required this.fits});
+  const _ResultView({
+    required this.record,
+    required this.body,
+    required this.garment,
+    required this.bottom,
+    required this.garmentTex,
+    required this.bottomTex,
+    required this.skinTone,
+    required this.hairStyle,
+    required this.fits,
+  });
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final garmentColor = garment?.swatch != null ? Color(garment!.swatch!) : c.accent;
+    final showBottom = record.bottomName != null && record.garmentType != '褲';
     return Column(
       children: [
         Expanded(
@@ -420,8 +596,32 @@ class _ResultView extends StatelessWidget {
               children: [
                 CustomPaint(
                   size: const Size(150, 265),
-                  painter: BodySilhouettePainter(body: body, color: c.text.withValues(alpha: 0.5)),
-                  foregroundPainter: GarmentOverlayPainter(body: body, garmentColor: garmentColor, garmentType: record.garmentType),
+                  painter: BodySilhouettePainter(
+                    body: body,
+                    color: c.text.withValues(alpha: 0.5),
+                    skinTone: skinTone,
+                    hairStyle: hairStyle,
+                  ),
+                ),
+                // 先畫褲（底層），再畫上衣，就有多層叠穿效果
+                if (showBottom)
+                  CustomPaint(
+                    size: const Size(150, 265),
+                    painter: GarmentOverlayPainter(
+                      body: body,
+                      garmentColor: record.bottomSwatch != null ? Color(record.bottomSwatch!) : const Color(0xFF5B7BA6),
+                      garmentType: '褲',
+                      texture: bottomTex,
+                    ),
+                  ),
+                CustomPaint(
+                  size: const Size(150, 265),
+                  painter: GarmentOverlayPainter(
+                    body: body,
+                    garmentColor: garmentColor,
+                    garmentType: record.garmentType,
+                    texture: garmentTex,
+                  ),
                 ),
                 if (garment?.imageB64 != null)
                   Positioned(
@@ -456,7 +656,12 @@ class _ResultView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(AppRadius.sm)),
-              child: Text('建議尺碼 ${record.size}', style: TextStyle(fontWeight: FontWeight.w900, color: c.accent, fontSize: 14)),
+              child: Text(
+                record.bottomName != null
+                    ? '${record.garmentType} ${record.size} · 褲 ${record.bottomSize}'
+                    : '建議尺碼 ${record.size}',
+                style: TextStyle(fontWeight: FontWeight.w900, color: c.accent, fontSize: 14),
+              ),
             ),
             const SizedBox(width: AppSpace.s2),
             Expanded(

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
@@ -22,8 +23,10 @@ class DiaryScreen extends StatefulWidget {
 class _DiaryScreenState extends State<DiaryScreen> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   int? _selectedDay = DateTime.now().day;
+  final _imgPicker = ImagePicker();
 
   static const _weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+  static const _moods = ['😊', '😎', '🥰', '😴', '😢'];
 
   void _changeMonth(int delta) {
     setState(() => _month = DateTime(_month.year, _month.month + delta));
@@ -35,7 +38,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
     setState(() => _selectedDay = day);
     final s = context.read<AppState>();
     final key = _keyFor(day);
-    final controller = TextEditingController(text: s.diary[key]?.text ?? '');
+    final existing = s.diary[key];
+    final controller = TextEditingController(text: existing?.text ?? '');
+    String? mood = existing?.mood;
+    String? imgB64 = existing?.imageB64;
     final dayDate = DateTime(_month.year, _month.month, day);
     final dayTryons = s.tryons
         .where((t) => t.date.year == dayDate.year && t.date.month == dayDate.month && t.date.day == dayDate.day)
@@ -47,7 +53,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         final c = sheetCtx.colors;
-        return Padding(
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheet) => Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
           child: Container(
             padding: const EdgeInsets.all(AppSpace.s5),
@@ -91,6 +98,30 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   ),
                 ],
                 const SizedBox(height: AppSpace.s4),
+                // 心情標記
+                Row(
+                  children: [
+                    Text('今日心情：', style: TextStyle(fontSize: 13, color: c.muted, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 6),
+                    ..._moods.map((m) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InkWell(
+                            onTap: () => setSheet(() => mood = mood == m ? null : m),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: mood == m ? c.accentSoft : Colors.transparent,
+                                shape: BoxShape.circle,
+                                border: mood == m ? Border.all(color: c.accent, width: 1.5) : Border.all(color: Colors.transparent, width: 1.5),
+                              ),
+                              child: Text(m, style: const TextStyle(fontSize: 20)),
+                            ),
+                          ),
+                        )),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.s3),
                 TextField(
                   controller: controller,
                   maxLines: 3,
@@ -101,18 +132,48 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.md), borderSide: BorderSide.none),
                   ),
                 ),
+                const SizedBox(height: AppSpace.s3),
+                // 相片（可選）
+                Row(
+                  children: [
+                    if (imgB64 != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        child: Image.memory(base64Decode(imgB64!), width: 52, height: 52, fit: BoxFit.cover),
+                      ),
+                      const SizedBox(width: AppSpace.s2),
+                    ],
+                    PillButton(
+                      label: imgB64 == null ? '＋加張相' : '換相',
+                      icon: Icons.add_photo_alternate_rounded,
+                      onTap: () async {
+                        try {
+                          final f = await _imgPicker.pickImage(source: ImageSource.gallery, maxWidth: 480, imageQuality: 55);
+                          if (f == null) return;
+                          final bytes = await f.readAsBytes();
+                          setSheet(() => imgB64 = base64Encode(bytes));
+                        } catch (_) {}
+                      },
+                    ),
+                    if (imgB64 != null) ...[
+                      const SizedBox(width: 6),
+                      PillButton(label: '移除', onTap: () => setSheet(() => imgB64 = null)),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: AppSpace.s4),
                 PrimaryButton(
                   label: '儲存日記',
                   icon: Icons.save_rounded,
                   onTap: () {
-                    s.saveDiary(key, controller.text);
+                    s.saveDiary(key, controller.text, mood: mood, imageB64: imgB64);
                     Navigator.of(sheetCtx).pop();
                   },
                 ),
               ],
             ),
           ),
+        ),
         );
       },
     );
@@ -175,7 +236,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         if (i < firstWeekday) return const SizedBox();
                         final day = i - firstWeekday + 1;
                         final selected = day == _selectedDay;
-                        final hasEntry = s.diary.containsKey(_keyFor(day));
+                        final entry = s.diary[_keyFor(day)];
+                        final hasEntry = entry != null;
                         final now = DateTime.now();
                         final isToday = now.year == _month.year && now.month == _month.month && now.day == day;
                         return InkWell(
@@ -191,14 +253,22 @@ class _DiaryScreenState extends State<DiaryScreen> {
                                   : (isToday ? Border.all(color: c.accent.withValues(alpha: 0.4)) : null),
                             ),
                             child: Center(
-                              child: Text(
-                                '$day',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: selected || isToday ? FontWeight.w800 : FontWeight.w600,
-                                  color: selected ? c.accent : c.text,
-                                ),
-                              ),
+                              child: entry?.mood != null
+                                  ? Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(entry!.mood!, style: const TextStyle(fontSize: 13)),
+                                        Text('$day', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: selected ? c.accent : c.faint)),
+                                      ],
+                                    )
+                                  : Text(
+                                      '$day',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: selected || isToday ? FontWeight.w800 : FontWeight.w600,
+                                        color: selected ? c.accent : c.text,
+                                      ),
+                                    ),
                             ),
                           ),
                         );
@@ -250,8 +320,19 @@ class _DiaryScreenState extends State<DiaryScreen> {
                                     child: Row(
                                       children: [
                                         Text(_fmtKey(e.dateKey), style: TextStyle(fontWeight: FontWeight.w800, color: c.accent)),
+                                        if (e.mood != null) ...[
+                                          const SizedBox(width: 4),
+                                          Text(e.mood!, style: const TextStyle(fontSize: 15)),
+                                        ],
                                         const SizedBox(width: AppSpace.s3),
                                         Expanded(child: Text(e.text, style: TextStyle(color: c.text), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                                        if (e.imageB64 != null) ...[
+                                          const SizedBox(width: AppSpace.s2),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(8),
+                                            child: Image.memory(base64Decode(e.imageB64!), width: 38, height: 38, fit: BoxFit.cover),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),

@@ -24,6 +24,15 @@ class WardrobeScreen extends StatefulWidget {
 class _WardrobeScreenState extends State<WardrobeScreen> {
   final _picker = ImagePicker();
   bool _picking = false;
+  String _filter = '全部'; // 分類篩選
+  String _query = ''; // 搜尋關鍵字
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _upload() async {
     if (_picking) return;
@@ -141,7 +150,13 @@ class _WardrobeScreenState extends State<WardrobeScreen> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final s = context.watch<AppState>();
-    final clothes = s.wardrobe;
+    final all = s.wardrobe;
+    final clothes = all.where((e) {
+      final typeOk = _filter == '全部' || e.type == _filter;
+      final q = _query.trim().toLowerCase();
+      final queryOk = q.isEmpty || e.name.toLowerCase().contains(q);
+      return typeOk && queryOk;
+    }).toList();
     final records = s.tryons;
 
     return ListView(
@@ -159,14 +174,36 @@ class _WardrobeScreenState extends State<WardrobeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // 穿搭統計卡
+              if (all.isNotEmpty || records.isNotEmpty) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpace.s4),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [c.accentSoft, c.surface2]),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    border: Border.all(color: c.border),
+                  ),
+                  child: Row(
+                    children: [
+                      _StatItem(label: '衣櫃單品', value: '${all.length}', color: c.accent, textColor: c.text),
+                      _StatDivider(color: c.border),
+                      _StatItem(label: '今月試裝', value: '${s.tryonsThisMonth}', color: c.accent, textColor: c.text),
+                      _StatDivider(color: c.border),
+                      _StatItem(label: '最常試', value: s.mostTriedType ?? '—', color: c.accent, textColor: c.text),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpace.s4),
+              ],
               SectionCard(
-                title: '我嘅衫（${clothes.length}）',
+                title: '我嘅衫（${all.length}）',
                 trailing: PillButton(
                   label: _picking ? '揀緊…' : '＋上傳',
                   icon: Icons.add_photo_alternate_rounded,
                   onTap: _upload,
                 ),
-                child: clothes.isEmpty
+                child: all.isEmpty
                     ? Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(AppSpace.s5),
@@ -181,7 +218,56 @@ class _WardrobeScreenState extends State<WardrobeScreen> {
                           ],
                         ),
                       )
-                    : GridView.builder(
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 搜尋欄
+                          TextField(
+                            controller: _searchCtrl,
+                            onChanged: (v) => setState(() => _query = v),
+                            decoration: InputDecoration(
+                              hintText: '搜尋衫嘅名…',
+                              prefixIcon: Icon(Icons.search_rounded, color: c.faint, size: 20),
+                              suffixIcon: _query.isNotEmpty
+                                  ? IconButton(
+                                      icon: Icon(Icons.clear_rounded, color: c.faint, size: 18),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        setState(() => _query = '');
+                                      },
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: c.surface2,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.md), borderSide: BorderSide.none),
+                            ),
+                          ),
+                          const SizedBox(height: AppSpace.s3),
+                          // 分類篩選chips
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: ['全部', '上衣', '外套', '褲', '連身裙'].map((t) {
+                              final count = t == '全部' ? all.length : all.where((e) => e.type == t).length;
+                              return PillButton(
+                                label: '$t $count',
+                                selected: _filter == t,
+                                onTap: () => setState(() => _filter = t),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: AppSpace.s3),
+                          if (clothes.isEmpty)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(AppSpace.s4),
+                              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.md)),
+                              child: Text('呢個篩選內搵唔到衫～試下換個分類或者清低搜尋。', style: TextStyle(fontSize: 12.5, color: c.faint)),
+                            )
+                          else
+                            GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: clothes.length,
@@ -202,6 +288,8 @@ class _WardrobeScreenState extends State<WardrobeScreen> {
                             onDelete: () => _confirmDelete(item),
                           );
                         },
+                      ),
+                        ],
                       ),
               ),
               const SizedBox(height: AppSpace.s4),
@@ -272,6 +360,37 @@ class _WardrobeScreenState extends State<WardrobeScreen> {
         ),
       ],
     );
+  }
+}
+
+class _StatItem extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+  final Color textColor;
+  const _StatItem({required this.label, required this.value, required this.color, required this.textColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: color)),
+          const SizedBox(height: 2),
+          Text(label, style: TextStyle(fontSize: 11.5, color: textColor.withValues(alpha: 0.7), fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatDivider extends StatelessWidget {
+  final Color color;
+  const _StatDivider({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(width: 1, height: 30, color: color);
   }
 }
 

@@ -8,11 +8,47 @@ import 'app_state.dart';
 class PetBrain {
   static final _rng = Random();
 
+  /// 香港季節感：用月份估天氣，回覆穿搭建議用
+  static ({String season, String tip}) _season() {
+    final m = DateTime.now().month;
+    if (m >= 6 && m <= 9) {
+      return (season: '夏天', tip: '香港夏天又濕又熱，建議揀薄透氣嘅短袖、棉麻質地，出入冷氣地方帶件薄外套');
+    }
+    if (m >= 12 || m <= 2) {
+      return (season: '冬天', tip: '冬天乾凍，叠穿最實用：內搭+毛衛衣+外套，出門前睇下天氣報告');
+    }
+    if (m >= 3 && m <= 5) {
+      return (season: '春天', tip: '春天怕回南天，早晚溫差大，建議薄長袖或短袖+輕外套嘅組合');
+    }
+    return (season: '秋天', tip: '秋天最好穿！長袖T、薄外套、牛仔褲點襯都得');
+  }
+
   static String reply(String input, AppState s) {
     final t = input.trim().toLowerCase();
     final body = s.body;
     final hasBody = s.bodyEdited;
     final w = s.wardrobe;
+
+    // ---------- 記住喜好：「我鍾意…」 ----------
+    if (_hit(t, ['鍾意', '钟意', '喜歡', '喜欢', '最愛', 'i like'])) {
+      final cleaned = input
+          .trim()
+          .replaceAll(RegExp('^(我好?|好)?(鍾意|钟意|喜歡|喜欢|最愛|i like)\\s*'), '')
+          .trim();
+      if (cleaned.isNotEmpty && cleaned.length <= 20) {
+        s.addLike(cleaned);
+        final extra = s.likes.length > 1 ? '我已經記住你 ${s.likes.length} 個喜好喇～' : '';
+        return '記住咗！你鍾意「$cleaned」🍡 之後幫你諗配搭我會考慮埋呢個喜好。$extra';
+      }
+      return '你鍾意啲乜呀？話我知多啲，例如「我鍾意寬鬆風」、「鍾意白色」，我會記住㗎！';
+    }
+
+    // ---------- 季節/天氣穿搭 ----------
+    if (_hit(t, ['天氣', '凍', '熱', '落雨', '季節', '而家著'])) {
+      final se = _season();
+      final likeTip = s.likes.isNotEmpty ? '記住你鍾意${s.likes.first}，揀衫時可以考慮埋～' : '';
+      return '而家係${se.season}～${se.tip}。$likeTip';
+    }
 
     // ---------- 身材/體型 ----------
     if (_hit(t, ['體型', '身型', '身材', 'bmi', '肥', '瘦', '體重'])) {
@@ -45,8 +81,10 @@ class PetBrain {
       if (parts.isEmpty) {
         return '你衣櫃有 ${w.length} 件衫：${w.take(3).map((e) => e.name).join('、')}…不如去試裝頁睇下邊件今日最啱？';
       }
-      final shapeTip = hasBody ? '（你係${body.bodyShape}，${body.bodyShapeAdvice}）' : '';
-      return '不如今日試下 ${parts.join('，')}？$shapeTip';
+      final se = _season();
+      final likeTip = s.likes.isNotEmpty ? '（記住你鍾意${s.likes.first}！）' : '';
+      final shapeTip = hasBody ? '你係${body.bodyShape}，${body.bodyShapeAdvice}' : se.tip;
+      return '而家${se.season}，不如今日試下 ${parts.join('，')}？$likeTip$shapeTip';
     }
 
     // ---------- 買咩好 ----------
@@ -67,7 +105,12 @@ class PetBrain {
         return '你仲未試過裝呀～去「試裝」頁揀件衫（可以由衣櫃、商城帶入，或者即場上傳），幾秒就見到上身效果，仲會自動幫你計尺碼。';
       }
       final last = s.tryons.first;
-      return '你最近試咗「${last.garmentName}」，建議尺碼 ${last.size}。全部 ${s.tryons.length} 次試裝記錄都喺衣櫃頁「試裝記錄」度睇得返～';
+      final statBits = <String>[];
+      if (s.tryonsThisMonth > 0) statBits.add('今個月試咗 ${s.tryonsThisMonth} 次');
+      if (s.mostTriedType != null) statBits.add('最常試係${s.mostTriedType}');
+      if (s.mostTriedGarment != null) statBits.add('「${s.mostTriedGarment}」你試咗好幾次，好似好鍾意喎！');
+      final stats = statBits.isNotEmpty ? '${statBits.join('，')}。' : '';
+      return '你最近試咗「${last.garmentName}」，建議尺碼 ${last.size}。$stats全部記錄喺衣櫃頁睇得返～';
     }
 
     // ---------- 日記 ----------
@@ -90,7 +133,7 @@ class PetBrain {
 
     // ---------- 自我介紹 ----------
     if (_hit(t, ['你係邊個', '你是誰', '介紹', '湯圓', '你識咩'])) {
-      return '我係湯圓🍡，你嘅時尚小夥伴！我識：①分析你嘅體型同BMI ②幫每件衫真計建議尺碼 ③用你衣櫃嘅衫諗配搭 ④提你寫穿搭日記。你嘅資料全部只存喺你部機，好私隱㗎。';
+      return '我係湯圓🍡，你嘅時尚小夥伴！我識：①分析你嘅體型同BMI ②幫每件衫真計建議尺碼 ③用你衣櫃嘅衫諗配搭（仲識睇季節天氣！） ④記住你嘅喜好 ⑤提你寫穿搭日記。你嘅資料全部只存喺你部機，好私隱㗎。';
     }
 
     // ---------- 多謝 ----------

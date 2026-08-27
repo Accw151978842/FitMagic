@@ -13,27 +13,20 @@ void main() {
   );
 }
 
-class FitMagicApp extends StatefulWidget {
+class FitMagicApp extends StatelessWidget {
   const FitMagicApp({super.key});
 
   @override
-  State<FitMagicApp> createState() => _FitMagicAppState();
-}
-
-class _FitMagicAppState extends State<FitMagicApp> {
-  bool _isDark = false;
-
-  void _toggleTheme() => setState(() => _isDark = !_isDark);
-
-  @override
   Widget build(BuildContext context) {
+    // 深色模式存喺 AppState（持久化到本機）
+    final s = context.watch<AppState>();
     return MaterialApp(
       title: 'FitMagic 虛擬試裝',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
-      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
-      home: ShellScreen(isDark: _isDark, onThemeToggle: _toggleTheme),
+      themeMode: s.isDark ? ThemeMode.dark : ThemeMode.light,
+      home: ShellScreen(isDark: s.isDark, onThemeToggle: s.toggleDark),
       builder: (context, child) {
         // 喺闊螢幕（desktop 瀏覽器預覽）將內容限制喺手機寬度，仲原生手機上唔受影響。
         final width = MediaQuery.of(context).size.width;

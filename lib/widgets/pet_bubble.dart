@@ -81,6 +81,62 @@ class _PetBubbleState extends State<PetBubble> with SingleTickerProviderStateMix
   }
 }
 
+/// 三點「輸入緊」動畫：三粒點依次彈起
+class _TypingDots extends StatefulWidget {
+  final Color color;
+  const _TypingDots({required this.color});
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(3, (i) {
+            // 每粒點相差 0.2 相位，用 sine 曲線上下彈
+            final t = (_ctrl.value - i * 0.2) % 1.0;
+            final up = t < 0.5 ? t * 2 : (1 - t) * 2; // 0→1→0
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2.5),
+              child: Transform.translate(
+                offset: Offset(0, -4 * up),
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: widget.color.withValues(alpha: 0.45 + 0.55 * up),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
 class _PetChatSheet extends StatefulWidget {
   const _PetChatSheet();
 
@@ -95,7 +151,7 @@ class _PetChatSheetState extends State<_PetChatSheet> {
   bool _listening = false;
   bool _petTyping = false;
 
-  static const _quickReplies = ['今日著乜好？', '我係咩體型？', '著咩碼？', '有咩要買？'];
+  static const _quickReplies = ['今日著乜好？', '今日天氣適合著乜？', '我係咩體型？', '著咩碼？'];
 
   @override
   void initState() {
@@ -244,14 +300,14 @@ class _PetChatSheetState extends State<_PetChatSheet> {
                   itemCount: messages.length + (_petTyping ? 1 : 0),
                   itemBuilder: (context, i) {
                     if (i == messages.length) {
-                      // 輸入緊指示
+                      // 輸入緊指示：三點彈跳動畫
                       return Row(
                         children: [
                           const Padding(padding: EdgeInsets.only(right: 8), child: TongYuenAvatar(size: 30)),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                             decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(AppRadius.md)),
-                            child: Text('…', style: TextStyle(color: c.muted, fontSize: 14.5)),
+                            child: _TypingDots(color: c.muted),
                           ),
                         ],
                       );

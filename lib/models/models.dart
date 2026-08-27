@@ -155,6 +155,10 @@ class TryonRecord {
   final String bodyShape;
   final String? imageB64;
   final int? swatch;
+  // 多層試裝：同場搭埋嘅褲（可選）
+  final String? bottomName;
+  final String? bottomSize;
+  final int? bottomSwatch;
 
   TryonRecord({
     required this.id,
@@ -165,6 +169,9 @@ class TryonRecord {
     required this.bodyShape,
     this.imageB64,
     this.swatch,
+    this.bottomName,
+    this.bottomSize,
+    this.bottomSwatch,
   });
 
   Map<String, dynamic> toJson() => {
@@ -176,6 +183,9 @@ class TryonRecord {
         'b': bodyShape,
         'img': imageB64,
         'sw': swatch,
+        'bg': bottomName,
+        'bs': bottomSize,
+        'bsw': bottomSwatch,
       };
 
   factory TryonRecord.fromJson(Map<String, dynamic> j) => TryonRecord(
@@ -187,19 +197,28 @@ class TryonRecord {
         bodyShape: j['b'] as String? ?? '',
         imageB64: j['img'] as String?,
         swatch: j['sw'] as int?,
+        bottomName: j['bg'] as String?,
+        bottomSize: j['bs'] as String?,
+        bottomSwatch: j['bsw'] as int?,
       );
 }
 
-/// 日記一則（keyed by yyyy-MM-dd）。
+/// 日記一則（keyed by yyyy-MM-dd）。支援心情標記同相片。
 class DiaryEntry {
   final String dateKey; // yyyy-MM-dd
   String text;
+  String? mood; // emoji：😊😎🥰😴😢
+  String? imageB64; // 當日穿搭相（壓縮後）
 
-  DiaryEntry({required this.dateKey, required this.text});
+  DiaryEntry({required this.dateKey, required this.text, this.mood, this.imageB64});
 
-  Map<String, dynamic> toJson() => {'k': dateKey, 't': text};
-  factory DiaryEntry.fromJson(Map<String, dynamic> j) =>
-      DiaryEntry(dateKey: j['k'] as String, text: j['t'] as String);
+  Map<String, dynamic> toJson() => {'k': dateKey, 't': text, 'm': mood, 'img': imageB64};
+  factory DiaryEntry.fromJson(Map<String, dynamic> j) => DiaryEntry(
+        dateKey: j['k'] as String,
+        text: j['t'] as String,
+        mood: j['m'] as String?,
+        imageB64: j['img'] as String?,
+      );
 }
 
 /// 湯圓對話一句。
